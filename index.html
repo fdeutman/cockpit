@@ -89,6 +89,8 @@
   .btn-call { width: 100%; height: 56px; background: var(--blue); color: #fff; border-radius: 28px; font-size: 16px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 10px; }
   .btn-call:active { background: #245F99; }
   .btn-skip { width: 100%; height: 44px; background: transparent; color: var(--muted); font-size: 14px; margin-top: 8px; }
+  .scan-preview { display: block; width: 100%; max-height: 240px; object-fit: contain; border-radius: 12px; background: var(--mist); margin: 0 0 14px; }
+  .scan-hint { font-size: 14px; line-height: 1.5; color: var(--muted); margin: 0 0 18px; }
 
   /* Memo screen */
   .memo { padding: 28px 22px 24px; flex: 1; display: flex; flex-direction: column; }
@@ -204,9 +206,11 @@
     </div>
     <div class="list" id="list"></div>
     <div class="bottom-bar">
+      <button class="btn-nav secondary" id="btn-scan">Scan card</button>
       <button class="btn-nav primary" id="btn-start">Start next</button>
     </div>
     <input type="file" id="file-picker" accept=".json,application/json" style="display: none;">
+    <input type="file" id="scan-picker" accept="image/*" capture="environment" style="display: none;">
   </div>
 
   <!-- Outbox screen -->
@@ -283,6 +287,18 @@
       <div class="voice-bars" id="b-bars"></div>
       <button class="btn-call" id="b-call">Call now</button>
       <button class="btn-skip" id="b-skip">Skip</button>
+    </div>
+  </div>
+
+  <!-- Business card overlay -->
+  <div class="overlay hidden" id="overlay-scan">
+    <div class="briefing">
+      <p class="briefing-eyebrow">Business card</p>
+      <img class="scan-preview" id="scan-preview" alt="Business card photo">
+      <p class="scan-hint">Send the photo to Claude. Claude checks HubSpot first: an existing contact only gets its empty fields filled, otherwise a new contact is created.</p>
+      <button class="btn-call" id="scan-send">Send to Claude</button>
+      <button class="btn-skip" id="scan-retake">Retake photo</button>
+      <button class="btn-skip" id="scan-cancel" style="margin-top: 0;">Cancel</button>
     </div>
   </div>
 
@@ -408,7 +424,7 @@ function renderList() {
   const nextContact = pending[0];
 
   const dateStr = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
-  $("eyebrow").textContent = dateStr + " · 2.0";
+  $("eyebrow").textContent = dateStr + " · 2.1";
 
   const listEl = $("list");
 
@@ -1000,6 +1016,83 @@ function clearMemos() {
     updateMemoBadge();
   }
 }
+
+// ============ BUSINESS CARD ============
+let scanFile = null;
+let scanPreviewUrl = "";
+
+function buildCardPrompt() {
+  const dateStr = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  return "Hi Claude, attached is a photo of a business card I received on " + dateStr + ". Please add this person to HubSpot:\n\n"
+    + "1. Read the card: full name, job title, company, email, phone numbers, website, address and LinkedIn if present. Never guess: if something is unreadable or missing, leave it out and tell me.\n"
+    + "2. First check HubSpot for an existing contact: search on full name, and also on the email address and phone number from the card.\n"
+    + "3. If exactly one contact matches: only fill the fields that are EMPTY in HubSpot with data from the card. Never overwrite an existing value. If the card differs from HubSpot (for example a new company or email), do not change it, just list the difference for me.\n"
+    + "4. If several contacts could match: change nothing, show me the candidates and ask which one it is.\n"
+    + "5. If no contact exists: create a new contact with the data from the card and link it to the right company, following the usual conventions (E.164, domain matching, owner routing).\n"
+    + "6. End with a short summary: found or new, which fields you filled, and any differences you did not change.";
+}
+
+// Phone photos are large; scale down so sharing is fast and the image stays readable.
+function shrinkImage(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const max = 2000;
+      const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.naturalWidth * scale);
+      canvas.height = Math.round(img.naturalHeight * scale);
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((blob) => {
+        URL.revokeObjectURL(url);
+        resolve(blob ? new File([blob], "business-card.jpg", { type: "image/jpeg" }) : file);
+      }, "image/jpeg", 0.85);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+    img.src = url;
+  });
+}
+
+function closeScan() {
+  $("overlay-scan").classList.add("hidden");
+  if (scanPreviewUrl) { URL.revokeObjectURL(scanPreviewUrl); scanPreviewUrl = ""; }
+  scanFile = null;
+}
+
+$("scan-picker").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  scanFile = await shrinkImage(file);
+  if (scanPreviewUrl) URL.revokeObjectURL(scanPreviewUrl);
+  scanPreviewUrl = URL.createObjectURL(scanFile);
+  $("scan-preview").src = scanPreviewUrl;
+  $("overlay-scan").classList.remove("hidden");
+};
+
+$("btn-scan").onclick = () => $("scan-picker").click();
+$("scan-retake").onclick = () => $("scan-picker").click();
+$("scan-cancel").onclick = closeScan;
+
+$("scan-send").onclick = async () => {
+  if (!scanFile) return;
+  const text = buildCardPrompt();
+  // Also put the instruction on the clipboard: some apps only accept the photo from a share.
+  // Not awaited, so the share below still counts as part of this tap.
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(() => {});
+  if (navigator.canShare && navigator.canShare({ files: [scanFile] })) {
+    try {
+      await navigator.share({ files: [scanFile], title: "Business card", text: text });
+      closeScan();
+      showToast("Sent. If the instruction is missing, paste it in the chat.");
+    } catch (e) {
+      if (e.name !== "AbortError") showToast("Sharing failed: " + e.message);
+    }
+  } else {
+    showToast("This browser cannot share photos. Instruction copied, add the photo in Claude yourself.");
+  }
+};
 
 // ============ TOAST ============
 function showToast(msg) {
