@@ -381,6 +381,7 @@ let liveInterim = "";      // words heard but not yet confirmed (often the last 
 
 // ============ SPEECH HELPERS ============
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 // Rebuild the text of one listening session from ALL its results (never append per event),
 // and drop a result that only repeats the one before it (another Android quirk).
 function speechFromResults(results) {
@@ -410,7 +411,7 @@ function renderList() {
   const nextContact = pending[0];
 
   const dateStr = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
-  $("eyebrow").textContent = dateStr + " · 2.3";
+  $("eyebrow").textContent = dateStr + " · 2.4";
 
   const listEl = $("list");
 
@@ -424,7 +425,7 @@ function renderList() {
       + '<button class="btn-primary" id="btn-newlist-big" style="margin-top: 16px; min-width: 200px;">Latest list</button>'
       + '</div>';
     const bigBtn = $("btn-newlist-big");
-    if (bigBtn) bigBtn.onclick = () => { window.location.href = ARTIFACT_URL; };
+    if (bigBtn) bigBtn.onclick = openLoader;
     $("btn-start").disabled = true;
     $("btn-start").textContent = "No list";
     updateMemoBadge();
@@ -1035,7 +1036,7 @@ function showTab(tab) {
 document.querySelectorAll(".topnav-btn").forEach(btn => {
   if (btn.dataset.tab === "build") {
     // Latest list goes straight to the loader, no in-between menu.
-    btn.onclick = () => { window.location.href = ARTIFACT_URL; };
+    btn.onclick = openLoader;
   } else {
     btn.onclick = () => showTab(btn.dataset.tab);
   }
@@ -1052,7 +1053,20 @@ $("btn-file").onclick = () => $("file-picker").click();
 // and hands it to this app. Building lists happens elsewhere (desktop or chat).
 // Direct published link, which opens reliably on mobile.
 const ARTIFACT_URL = "https://claude.ai/artifact/SM2RaH1uLEkaudjicqL2VP";
-$("btn-cockpit").onclick = () => { window.location.href = ARTIFACT_URL; };
+$("btn-cockpit").onclick = openLoader;
+
+// On iPhone the loader cannot open this app again, so we remember the trip and,
+// when you come back, offer the paste right away.
+const FROM_LOADER_KEY = "cockpit_from_loader";
+function openLoader() {
+  if (IS_IOS) { try { localStorage.setItem(FROM_LOADER_KEY, String(Date.now())); } catch {} }
+  window.location.href = ARTIFACT_URL;
+}
+function checkFromLoader() {
+  let t = 0;
+  try { t = Number(localStorage.getItem(FROM_LOADER_KEY)) || 0; localStorage.removeItem(FROM_LOADER_KEY); } catch {}
+  if (t && Date.now() - t < 30 * 60 * 1000) showArrival();
+}
 
 // ============ BUILD LIST (prompt via share + paste back) ============
 function buildPrompt() {
@@ -1202,16 +1216,17 @@ $("btn-paste").onclick = () => importFromClipboard(null);
 // Arriving from the cockpit with ?paste=1: show a one-tap loader.
 // Reading the clipboard needs a real tap (browsers block it on page load),
 // so we ask for that single tap instead of failing silently.
-(function arrivalFromCockpit(){
-  const params = new URLSearchParams(window.location.search);
-  if (params.get("paste") !== "1") return;
-  history.replaceState(null, "", window.location.pathname);
+function showArrival() {
   const overlay = $("arrival");
-  // Say what the new list will replace, so you can tell whether you still need to load it
-  if (CONTACTS.length) {
-    const current = LIST_META.source || "your current list";
-    $("arrival-text").textContent = "This replaces " + current + " (" + CONTACTS.length + (CONTACTS.length === 1 ? " contact" : " contacts") + ").";
+  if (IS_IOS) {
+    $("arrival-title").textContent = "Paste your new list";
+    $("btn-arrival-load").textContent = "Paste list";
   }
+  // Say what the new list will replace, so you can tell whether you still need to load it
+  $("arrival-text").textContent = CONTACTS.length
+    ? "This replaces " + (LIST_META.source || "your current list") + " (" + CONTACTS.length + (CONTACTS.length === 1 ? " contact" : " contacts") + ")."
+    : "Tap below to load it into your call run.";
+  if (IS_IOS) $("arrival-text").textContent += " Then tap Paste in the small bubble.";
   overlay.classList.remove("hidden");
   $("btn-arrival-load").onclick = async () => {
     try {
@@ -1224,11 +1239,18 @@ $("btn-paste").onclick = () => importFromClipboard(null);
       showToast("List loaded: " + count + " contacts");
     } catch (e) {
       overlay.classList.add("hidden");
-      showTab("build");
-      showToast("Could not read the clipboard. Tap Import from clipboard.");
+      showTab("list");
+      showToast("Could not read the clipboard. Tap Paste list to try again.");
     }
   };
   $("btn-arrival-cancel").onclick = () => { overlay.classList.add("hidden"); };
+}
+
+(function arrivalFromCockpit(){
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("paste") !== "1") return;
+  history.replaceState(null, "", window.location.pathname);
+  showArrival();
 })();
 
 $("btn-build-save").onclick = () => {
@@ -1396,6 +1418,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     reloadFromStorage();
     checkPendingMemo();
+    checkFromLoader();
     // Clear the "return to app" notification from the build flow
     if (swRegistration) {
       swRegistration.getNotifications().then((notifs) => {
@@ -1409,6 +1432,7 @@ document.addEventListener("visibilitychange", () => {
 renderList();
 // Check on initial load too — in case user navigated away and back via home screen
 checkPendingMemo();
+checkFromLoader();
 // Register service worker for reliable notifications
 registerServiceWorker();
 
