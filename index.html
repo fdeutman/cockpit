@@ -198,6 +198,7 @@
       <p class="eyebrow" id="eyebrow">Today</p>
       <div class="header-row">
         <h1 class="title">Call run</h1>
+        <button class="pill" id="btn-paste">Paste list</button>
       </div>
       <p class="meta" id="meta">0 of 0 done</p>
       <div class="progress"><div class="progress-fill" id="progress" style="width: 0%"></div></div>
@@ -409,7 +410,7 @@ function renderList() {
   const nextContact = pending[0];
 
   const dateStr = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
-  $("eyebrow").textContent = dateStr + " · 2.2";
+  $("eyebrow").textContent = dateStr + " · 2.3";
 
   const listEl = $("list");
 
@@ -419,7 +420,7 @@ function renderList() {
     listEl.innerHTML = '<div class="empty-state">'
       + '<div class="empty-icon">📋</div>'
       + '<p class="empty-title">No list for today</p>'
-      + '<p class="empty-text">Tap Latest list to open your newest list and send it here.</p>'
+      + '<p class="empty-text">Tap Latest list to open your newest list and send it here. On iPhone, come back after sending and tap Paste list.</p>'
       + '<button class="btn-primary" id="btn-newlist-big" style="margin-top: 16px; min-width: 200px;">Latest list</button>'
       + '</div>';
     const bigBtn = $("btn-newlist-big");
@@ -1195,6 +1196,8 @@ async function importFromClipboard(statusEl) {
 }
 
 $("btn-build-clip").onclick = () => importFromClipboard($("build-status"));
+// On iPhone the loader cannot open this home screen app, so the list comes in by pasting.
+$("btn-paste").onclick = () => importFromClipboard(null);
 
 // Arriving from the cockpit with ?paste=1: show a one-tap loader.
 // Reading the clipboard needs a real tap (browsers block it on page load),
